@@ -170,7 +170,7 @@ $$[Q, K, V] = X W_{\text{attn}} + b_{\text{attn}}, \qquad Q, K, V \in \mathbb{R}
 
 Scaled dot-product attention computes pairwise token affinities, applies the lower-triangular causal mask `self.bias` so position $i$ can only attend to $j \le i$, normalizes with softmax, applies attention dropout, and weights $V$:
 
-$$\text{Attn}(Q, K, V) = \text{Dropout}\!\left(\text{softmax}\!\left(\frac{Q K^\top}{\sqrt{d_h}} + M\right)\right) V, \qquad M_{ij} = \begin{cases} 0 & i \ge j \\ -\infty & i < j \end{cases}$$
+$$\text{Attn}(Q, K, V) = \text{Dropout}\left(\text{softmax}\left(\frac{Q K^\top}{\sqrt{d_h}} + M\right)\right) V, \qquad M_{ij} = \begin{cases} 0 & i \ge j \\ -\infty & i < j \end{cases}$$
 
 The $H$ heads are transposed and concatenated back to `(B, T, C)`, then projected through `c_proj` with residual dropout.
 
@@ -183,9 +183,9 @@ $$\frac{QK^\top}{\sqrt{2}} + M \approx \begin{bmatrix} 0.707 & -\infty \\ 0.707 
 #### 3. Pre-LN Block & `NewGELU` Feed-Forward Network (`Block`)
 Following GPT-2, LayerNorm is applied *before* each sub-layer (`ln_1`, `ln_2`), and the MLP expands $C \to 4C \to C$ (e.g., $768 \to 3072 \to 768$ for `gpt2`) using OpenAI/BERT's tanh-approximated GELU:
 
-$$\text{GELU}(u) \approx 0.5\, u \left(1 + \tanh\!\left[\sqrt{\frac{2}{\pi}}\left(u + 0.044715\, u^3\right)\right]\right)$$
+$$\text{GELU}(u) \approx 0.5 u \left(1 + \tanh\left[\sqrt{\frac{2}{\pi}}\left(u + 0.044715 u^3\right)\right]\right)$$
 
-$$X' = X + \text{Attn}(\text{LN}_1(X)), \qquad X'' = X' + \text{Dropout}\!\big(W_2\,\text{GELU}(W_1\,\text{LN}_2(X') + b_1) + b_2\big)$$
+$$X' = X + \text{Attn}(\text{LN}_1(X)), \qquad X'' = X' + \text{Dropout}\big(W_2 \text{GELU}(W_1 \text{LN}_2(X') + b_1) + b_2\big)$$
 
 **Example (`NewGELU`):** For $u = [1.0, -1.0]$, $\text{GELU}(1.0) \approx 0.841$ and $\text{GELU}(-1.0) \approx -0.159$ (smoothly gating negative values instead of zeroing them like ReLU).
 
