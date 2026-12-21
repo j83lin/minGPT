@@ -149,64 +149,83 @@ Papers + some implementation notes:
 #### Notation (with `gpt2` / `gpt-mini` examples)
 | Symbol | Meaning | Example in `mingpt/model.py` |
 | :--- | :--- | :--- |
-| $B$ | Batch size | `batch_size = 32` (in `Trainer`) |
-| $T$ | Sequence length ($\le T_{\max}$, `block_size`) | `block_size = 1024` for `gpt2` |
-| $C$ (`n_embd`) | Residual stream / embedding dimension | `768` for `gpt2`, `192` for `gpt-mini` |
-| $H$ (`n_head`), $d_h$ | Number of attention heads & head dimension ($d_h = C/H$) | `12` heads ($d_h = 64$) for `gpt2` |
-| $N$ (`n_layer`) | Number of Transformer `Block` layers | `12` for `gpt2`, `6` for `gpt-mini` |
-| $\|V\|$ (`vocab_size`) | BPE or character vocabulary size | `50257` for `gpt2` (`mingpt/bpe.py`) |
+| $`B`$ | Batch size | `batch_size = 32` (in `Trainer`) |
+| $`T`$ | Sequence length ($`\le T_{\max}`$, `block_size`) | `block_size = 1024` for `gpt2` |
+| $`C`$ (`n_embd`) | Residual stream / embedding dimension | `768` for `gpt2`, `192` for `gpt-mini` |
+| $`H`$ (`n_head`), $`d_h`$ | Number of attention heads & head dimension ($`d_h = C/H`$) | `12` heads ($`d_h = 64`$) for `gpt2` |
+| $`N`$ (`n_layer`) | Number of Transformer `Block` layers | `12` for `gpt2`, `6` for `gpt-mini` |
+| $`\lvert V \rvert`$ (`vocab_size`) | BPE or character vocabulary size | `50257` for `gpt2` (`mingpt/bpe.py`) |
 
 #### 1. Input Representation (`GPT.forward`)
 Given integer token indices `idx` of shape `(B, T)`, `GPT` looks up token embeddings `wte` and learned positional embeddings `wpe` for positions `pos = [0, 1, ..., T-1]`, sums them, and applies embedding dropout:
 
-$$X^{(0)} = \text{Dropout}\big(E_{\text{tok}}[\text{idx}] + E_{\text{pos}}[0:T]\big) \in \mathbb{R}^{B \times T \times C}$$
+```math
+X^{(0)} = \text{Dropout}\big(E_{\text{tok}}[\text{idx}] + E_{\text{pos}}[0:T]\big) \in \mathbb{R}^{B \times T \times C}
+```
 
-**Example (`projects/adder`):** A 2-digit addition `85 + 50 = 135` is encoded as digit tokens `[8, 5, 5, 0, 1, 3, 5]`. With `wte[8] = [0.5, -0.3]` and `wpe[0] = [0.1, 0.2]`, the first input vector is $X^{(0)}_{0,0} = [0.6, -0.1]$.
+**Example (`projects/adder`):** A 2-digit addition `85 + 50 = 135` is encoded as digit tokens `[8, 5, 5, 0, 1, 3, 5]`. With `wte[8] = [0.5, -0.3]` and `wpe[0] = [0.1, 0.2]`, the first input vector is $`X^{(0)}_{0,0} = [0.6, -0.1]`$.
 
 #### 2. Batched Causal Multi-Head Self-Attention (`CausalSelfAttention`)
-Rather than creating separate `nn.Linear` layers per head, `c_attn` projects $X \in \mathbb{R}^{B \times T \times C}$ into $3C$ channels in one matrix multiply and splits into $Q, K, V$, reshaping each to `(B, H, T, d_h)`:
+Rather than creating separate `nn.Linear` layers per head, `c_attn` projects $`X \in \mathbb{R}^{B \times T \times C}`$ into $`3C`$ channels in one matrix multiply and splits into $`Q, K, V`$, reshaping each to `(B, H, T, d_h)`:
 
-$$[Q, K, V] = X W_{\text{attn}} + b_{\text{attn}}, \qquad Q, K, V \in \mathbb{R}^{B \times H \times T \times d_h}$$
+```math
+[Q, K, V] = X W_{\text{attn}} + b_{\text{attn}}, \qquad Q, K, V \in \mathbb{R}^{B \times H \times T \times d_h}
+```
 
-Scaled dot-product attention computes pairwise token affinities, applies the lower-triangular causal mask `self.bias` so position $i$ can only attend to $j \le i$, normalizes with softmax, applies attention dropout, and weights $V$:
+Scaled dot-product attention computes pairwise token affinities, applies the lower-triangular causal mask `self.bias` so position $`i`$ can only attend to $`j \le i`$, normalizes with softmax, applies attention dropout, and weights $`V`$:
 
-$$\text{Attn}(Q, K, V) = \text{Dropout}\left(\text{softmax}\left(\frac{Q K^\top}{\sqrt{d_h}} + M\right)\right) V, \qquad M_{ij} = \begin{cases} 0 & i \ge j \\ -\infty & i < j \end{cases}$$
+```math
+\text{Attn}(Q, K, V) = \text{Dropout}\left(\text{softmax}\left(\frac{Q K^\top}{\sqrt{d_h}} + M\right)\right) V, \qquad M_{ij} = \begin{cases} 0 & i \ge j \\ -\infty & i < j \end{cases}
+```
 
-The $H$ heads are transposed and concatenated back to `(B, T, C)`, then projected through `c_proj` with residual dropout.
+The $`H`$ heads are transposed and concatenated back to `(B, T, C)`, then projected through `c_proj` with residual dropout.
 
-**Example ($T = 2$, $d_h = 2$):** Given
+**Example ($`T = 2`$, $`d_h = 2`$):** Given
 
-$$Q = \begin{bmatrix} 1.0 & 0.0 \\ 0.5 & 1.0 \end{bmatrix}, \quad K = \begin{bmatrix} 1.0 & 0.5 \\ 0.0 & 1.0 \end{bmatrix}, \quad V = \begin{bmatrix} 0.2 & 0.8 \\ 0.6 & 0.4 \end{bmatrix}$$
+```math
+Q = \begin{bmatrix} 1.0 & 0.0 \\ 0.5 & 1.0 \end{bmatrix}, \quad K = \begin{bmatrix} 1.0 & 0.5 \\ 0.0 & 1.0 \end{bmatrix}, \quad V = \begin{bmatrix} 0.2 & 0.8 \\ 0.6 & 0.4 \end{bmatrix}
+```
 
-$$\frac{QK^\top}{\sqrt{2}} + M \approx \begin{bmatrix} 0.707 & -\infty \\ 0.707 & 0.707 \end{bmatrix} \xrightarrow{\text{row softmax}} A = \begin{bmatrix} 1.0 & 0.0 \\ 0.5 & 0.5 \end{bmatrix} \implies A V = \begin{bmatrix} 0.2 & 0.8 \\ 0.4 & 0.6 \end{bmatrix}$$
+```math
+\frac{QK^\top}{\sqrt{2}} + M \approx \begin{bmatrix} 0.707 & -\infty \\ 0.707 & 0.707 \end{bmatrix} \xrightarrow{\text{row softmax}} A = \begin{bmatrix} 1.0 & 0.0 \\ 0.5 & 0.5 \end{bmatrix} \implies A V = \begin{bmatrix} 0.2 & 0.8 \\ 0.4 & 0.6 \end{bmatrix}
+```
 
 #### 3. Pre-LN Block & `NewGELU` Feed-Forward Network (`Block`)
-Following GPT-2, LayerNorm is applied *before* each sub-layer (`ln_1`, `ln_2`), and the MLP expands $C \to 4C \to C$ (e.g., $768 \to 3072 \to 768$ for `gpt2`) using OpenAI/BERT's tanh-approximated GELU:
+Following GPT-2, LayerNorm is applied *before* each sub-layer (`ln_1`, `ln_2`), and the MLP expands $`C \to 4C \to C`$ (e.g., $`768 \to 3072 \to 768`$ for `gpt2`) using OpenAI/BERT's tanh-approximated GELU:
 
-$$\text{GELU}(u) \approx 0.5 u \left(1 + \tanh\left[\sqrt{\frac{2}{\pi}}\left(u + 0.044715 u^3\right)\right]\right)$$
+```math
+\text{GELU}(u) \approx 0.5 u \left(1 + \tanh\left[\sqrt{\frac{2}{\pi}}\left(u + 0.044715 u^3\right)\right]\right)
+```
 
-$$X' = X + \text{Attn}(\text{LN}_1(X)), \qquad X'' = X' + \text{Dropout}\big(W_2 \text{GELU}(W_1 \text{LN}_2(X') + b_1) + b_2\big)$$
+```math
+X' = X + \text{Attn}(\text{LN}_1(X)), \qquad X'' = X' + \text{Dropout}\big(W_2 \text{GELU}(W_1 \text{LN}_2(X') + b_1) + b_2\big)
+```
 
-**Example (`NewGELU`):** For $u = [1.0, -1.0]$, $\text{GELU}(1.0) \approx 0.841$ and $\text{GELU}(-1.0) \approx -0.159$ (smoothly gating negative values instead of zeroing them like ReLU).
+**Example (`NewGELU`):** For $`u = [1.0, -1.0]`$, $`\text{GELU}(1.0) \approx 0.841`$ and $`\text{GELU}(-1.0) \approx -0.159`$ (smoothly gating negative values instead of zeroing them like ReLU).
 
 #### 4. Depth-Scaled Residual Initialization (`GPT._init_weights`)
-Every block adds two residual branches (`attn` + `mlp`) to the residual stream, so over $N$ layers there are $2N$ additions. If each branch has variance $\sigma^2$, the sum's variance would grow as $2N\sigma^2$. To keep variance constant with depth, `minGPT` initializes standard weights with $\mathcal{N}(0, 0.02^2)$ and scales all `c_proj` weights by:
+Every block adds two residual branches (`attn` + `mlp`) to the residual stream, so over $`N`$ layers there are $`2N`$ additions. If each branch has variance $`\sigma^2`$, the sum's variance would grow as $`2N\sigma^2`$. To keep variance constant with depth, `minGPT` initializes standard weights with $`\mathcal{N}(0, 0.02^2)`$ and scales all `c_proj` weights by:
 
-$$\sigma_{\text{proj}} = \frac{0.02}{\sqrt{2N}}$$
+```math
+\sigma_{\text{proj}} = \frac{0.02}{\sqrt{2N}}
+```
 
-For `gpt2` ($N=12$, $2N=24$), $\sigma_{\text{proj}} = 0.02 / \sqrt{24} \approx 0.00408$.
+For `gpt2` ($`N=12`$, $`2N=24`$), $`\sigma_{\text{proj}} = 0.02 / \sqrt{24} \approx 0.00408`$.
 
 #### 5. Objective & Selective Weight Decay (`GPT.configure_optimizers`)
-After final `ln_f` and `lm_head` (producing logits $Z \in \mathbb{R}^{B \times T \times |V|}$), `F.cross_entropy(..., ignore_index=-1)` minimizes next-token negative log-likelihood:
+After final `ln_f` and `lm_head` (producing logits $`Z \in \mathbb{R}^{B \times T \times |V|}`$), `F.cross_entropy(..., ignore_index=-1)` minimizes next-token negative log-likelihood:
 
-$$\mathcal{L} = -\frac{1}{|\mathcal{M}|} \sum_{(b,t) \in \mathcal{M}} \log \frac{\exp(Z_{b,t,\, y_{b,t}})}{\sum_{v=1}^{|V|} \exp(Z_{b,t,v})}$$
+```math
+\mathcal{L} = -\frac{1}{|\mathcal{M}|} \sum_{(b,t) \in \mathcal{M}} \log \frac{\exp(Z_{b,t,\, y_{b,t}})}{\sum_{v=1}^{|V|} \exp(Z_{b,t,v})}
+```
 
-**Example (loss & optimizer):** For a 4-class logit vector $z_1 = [0.1, -0.5, 0.2, 1.2]$ and true target index $3$:
+**Example (loss & optimizer):** For a 4-class logit vector $`z_1 = [0.1, -0.5, 0.2, 1.2]`$ and true target index $`3`$:
 
-$$e^{z_1} \approx [1.105,\; 0.607,\; 1.221,\; 3.320] \xrightarrow{\text{sum } = 6.253} \hat{y}_1 \approx [0.177,\; 0.097,\; 0.195,\; 0.531], \qquad \mathcal{L}_1 = -\ln(0.531) \approx 0.633$$
+```math
+e^{z_1} \approx [1.105,\; 0.607,\; 1.221,\; 3.320] \xrightarrow{\text{sum } = 6.253} \hat{y}_1 \approx [0.177,\; 0.097,\; 0.195,\; 0.531], \qquad \mathcal{L}_1 = -\ln(0.531) \approx 0.633
+```
 
 In `configure_optimizers`, `minGPT` splits parameters into two AdamW groups: 2D `nn.Linear` weights receive `weight_decay` (e.g. `0.1`), while 1D biases, `LayerNorm` gains/biases, and `Embedding` tables receive `weight_decay = 0.0` so normalization scales and token lookup vectors aren't shrunk toward zero.
-
 ### License
 
 MIT
