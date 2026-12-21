@@ -175,7 +175,7 @@ Rather than creating separate `nn.Linear` layers per head, `c_attn` projects $`X
 Scaled dot-product attention computes pairwise token affinities, applies the lower-triangular causal mask `self.bias` so position $`i`$ can only attend to $`j \le i`$, normalizes with softmax, applies attention dropout, and weights $`V`$:
 
 ```math
-\text{Attn}(Q, K, V) = \text{Dropout}\left(\text{softmax}\left(\frac{Q K^\top}{\sqrt{d_h}} + M\right)\right) V, \qquad M_{ij} = \begin{cases} 0 & i \ge j \\ -\infty & i < j \end{cases}
+\text{Attn}(Q, K, V) = \text{Dropout}\left(\text{softmax}\left(\frac{Q K^\top}{\sqrt{d_h}} + M\right)\right) V, \qquad M_{ij} = \begin{cases} 0 & i \ge j \\ -\infty & i \lt j \end{cases}
 ```
 
 The $`H`$ heads are transposed and concatenated back to `(B, T, C)`, then projected through `c_proj` with residual dropout.
